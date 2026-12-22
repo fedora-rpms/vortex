@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=Vortex
+GenericName=Mod Manager
+Comment=Nexus Mods mod manager
+Comment[ru]=Менеджер модов Nexus Mods
+Exec=vortex %u
+Icon=vortex
+Terminal=false
+Categories=Game;
+MimeType=x-scheme-handler/nxm;
+StartupWMClass=Vortex
+StartupNotify=true
+Keywords=mods;games;nexus;

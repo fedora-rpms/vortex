@@ -1,0 +1,38 @@
+#!/bin/sh
+set -eu
+data_home="${XDG_DATA_HOME:-$HOME/.local/share}/vortex-linux"
+windows_dotnet="$data_home/dotnet-win-x64"
+
+if [ "${1-}" = --setup-windows-dotnet ]; then
+    shift
+    exec '@LIBEXECDIR@/vortex/setup-windows-dotnet' "$windows_dotnet" "$@"
+fi
+
+if [ -z "${VORTEX_DOTNET_WIN_ROOT:-}" ] && [ -f "$windows_dotnet/current/dotnet.exe" ]; then
+    VORTEX_DOTNET_WIN_ROOT=$(readlink -f "$windows_dotnet/current")
+    export VORTEX_DOTNET_WIN_ROOT
+fi
+export VORTEX_WINEPREFIX="${VORTEX_WINEPREFIX:-$data_home/wineprefix}"
+
+export IGNORE_UPDATES=yes
+# Resolve the host supplied by the system .NET RPM.
+system_dotnet_host=$(readlink -f /usr/bin/dotnet)
+test -x "$system_dotnet_host"
+export DOTNET_ROOT="$(dirname "$system_dotnet_host")"
+export DOTNET_ROOT_X64="$DOTNET_ROOT"
+export DOTNET_MULTILEVEL_LOOKUP="${DOTNET_MULTILEVEL_LOOKUP:-0}"
+export DOTNET_ROLL_FORWARD="${DOTNET_ROLL_FORWARD:-Major}"
+export PATH="$DOTNET_ROOT:$PATH"
+export ELECTRON_TRASH="${ELECTRON_TRASH:-gio}"
+unset PREBUILDS_ONLY ELECTRON_RUN_AS_NODE
+
+case "${1-}" in
+    nxm://*) set -- --download "$@" ;;
+esac
+
+case "${VORTEX_OZONE_PLATFORM:-x11}" in
+    auto) ;;
+    *) set -- "--ozone-platform=${VORTEX_OZONE_PLATFORM:-x11}" --disable-vulkan "$@" ;;
+esac
+
+exec '@LIBDIR@/vortex/vortex' "$@"

@@ -1,0 +1,68 @@
+#!/bin/sh
+# Set up a user-local portable runtime for Vortex's Windows helpers.
+# Downloads and hashes match VortexLinux 2.12.0-2.
+set -eu
+umask 077
+
+if [ "$#" -ne 1 ]; then
+    printf '%s\n' 'Usage: vortex --setup-windows-dotnet' >&2
+    exit 2
+fi
+
+root=$1
+versioned="$root/6.0.36_8.0.29_10.0.10"
+mkdir -p -- "$root"
+stage=$(mktemp -d -- "$root/.setup.XXXXXXXX")
+trap 'rm -rf -- "$stage"' EXIT
+trap 'exit 1' HUP INT TERM
+
+runtime_complete() {
+    [ -f "$1/dotnet.exe" ] || return 1
+    for version in 6.0.36 8.0.29 10.0.10; do
+        [ -d "$1/shared/Microsoft.NETCore.App/$version" ] &&
+            [ -d "$1/shared/Microsoft.WindowsDesktop.App/$version" ] || return 1
+    done
+}
+
+download_runtime() {
+    archive="$stage/runtime.zip"
+    printf 'Downloading %s\n' "${1##*/}"
+    curl --fail --location --silent --show-error --retry 2 \
+        --proto '=https' --proto-redir '=https' --output "$archive" "$1"
+    if ! (cd "$stage" && printf '%s  runtime.zip\n' "$2" | sha512sum --check --status); then
+        printf 'Checksum verification failed for %s\n' "${1##*/}" >&2
+        return 1
+    fi
+    unzip -oq "$archive" -d "$stage/payload"
+}
+
+if ! runtime_complete "$versioned"; then
+    mkdir -- "$stage/payload"
+    download_runtime 'https://builds.dotnet.microsoft.com/dotnet/Runtime/6.0.36/dotnet-runtime-6.0.36-win-x64.zip' \
+        '935db5c6cee19f2c016e67168bfae7b491044735de76c673abb3b125dd325fd5e779d7efe12ba80178d46689ae70a25e558a3fa846417d44c5f4ca256e7f4bf2'
+    download_runtime 'https://builds.dotnet.microsoft.com/dotnet/WindowsDesktop/6.0.36/windowsdesktop-runtime-6.0.36-win-x64.zip' \
+        'cee88fef07643dceb3d34ea71b64eeae85b8e39e7042bc4d35bc3a1f1df29373681dc48e31c01c9f593ec412699f6762b6fc5817433283c89df35a27ce8885bf'
+    download_runtime 'https://builds.dotnet.microsoft.com/dotnet/Runtime/8.0.29/dotnet-runtime-8.0.29-win-x64.zip' \
+        'e3f31d298a2b674b54c7fc89fb3f06d9645fc5879a54f2ebf2ea20e9ee7ae55f1bfe3284c1f90a591d6be2d6bcd251790ddc27771d65303e7a6a56d331df4632'
+    download_runtime 'https://builds.dotnet.microsoft.com/dotnet/WindowsDesktop/8.0.29/windowsdesktop-runtime-8.0.29-win-x64.zip' \
+        '7cf8d7ec8daeb2734dc44e0a06ca5001cdb459ba7534f4821b6a0e918cf4004e45531d5df794885b0a48ffb61658fc4a43ff23a3260fe9bbc1c32f807d422651'
+    download_runtime 'https://builds.dotnet.microsoft.com/dotnet/Runtime/10.0.10/dotnet-runtime-10.0.10-win-x64.zip' \
+        '2161dfa1cf027cdc074de7195b5f206b17ebd829ae415b9e7c9ee5f06d3952b6583030022dbe0d6e9221b5c577c411d7cd5322241f6d2299d9c886641215699b'
+    download_runtime 'https://builds.dotnet.microsoft.com/dotnet/WindowsDesktop/10.0.10/windowsdesktop-runtime-10.0.10-win-x64.zip' \
+        '58e243f490e09b00ef8c20d7c3dc06d0385aa4180b359eeb4ae8924ad1300fd19ec96c10e3989a96c4ce0076cf38e639bfb2b909baace73864dac28d64cdf9fc'
+    if ! runtime_complete "$stage/payload"; then
+        printf '%s\n' 'Windows .NET archives did not produce the expected runtimes' >&2
+        exit 1
+    fi
+    # Atomic rename on the same filesystem. A concurrent setup may finish first.
+    if ! mv -T -- "$stage/payload" "$versioned" 2>/dev/null; then
+        if ! runtime_complete "$versioned"; then
+            printf 'Could not install Windows .NET into %s\n' "$versioned" >&2
+            exit 1
+        fi
+    fi
+fi
+
+ln -s -- '6.0.36_8.0.29_10.0.10' "$stage/current"
+mv -Tf -- "$stage/current" "$root/current"
+printf 'Windows .NET 6.0.36 8.0.29 10.0.10 ready for Vortex in %s\n' "$versioned"
