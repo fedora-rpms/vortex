@@ -101,7 +101,8 @@ export npm_config_target="$electron_version"
   cd src/main/dist
   rebuild="$root/src/main/node_modules/.bin/electron-rebuild"
   rebuild_args=(--force --version "$electron_version" --arch x64 --sequential)
-  "$rebuild" "${rebuild_args[@]}"
+  # Match the native modules selected by VortexLinux. winapi-bindings exports an empty object here.
+  "$rebuild" "${rebuild_args[@]}" --only @nexusmods/fomod-installer-native,drivelist,xxhash-addon,@parcel/watcher
   # LevelDB/Snappy can crash when built with more aggressive ISA settings.
   CFLAGS="${CFLAGS:-} -march=x86-64 -mtune=generic" \
     CXXFLAGS="${CXXFLAGS:-} -march=x86-64 -mtune=generic" \
