@@ -77,9 +77,20 @@ pnpm run assets
 
 # Use pnpm 11's lockfile-based deployment, as in upstream publish. Legacy
 # deploy re-resolves workspace dependencies and needs online registry metadata.
+# The default pnpm reporter can crash during hoisted deployment on Fedora.
+# Avoid repeating lifecycle hooks before the Electron ABI rebuild.
+export PNPM_CONFIG_CHILD_CONCURRENCY=1
+export PNPM_CONFIG_NETWORK_CONCURRENCY=1
 PNPM_CONFIG_INJECT_WORKSPACE_PACKAGES=true PNPM_CONFIG_NODE_LINKER=hoisted \
-  pnpm --filter @vortex/main deploy --prod --offline ./src/main/dist
+  pnpm --filter @vortex/main deploy --reporter=ndjson --ignore-scripts --prod --offline ./src/main/dist \
+  > "$root/.offline/deploy.ndjson" || {
+    tail -n 25 "$root/.offline/deploy.ndjson" >&2
+    exit 1
+  }
 node ./src/main/dist/prepare-dist-package.mjs
+# Stage the Linux companion normally copied by the FOMOD install hook.
+fomod=src/main/dist/node_modules/@nexusmods/fomod-installer-native
+cp "$fomod/prebuilds/linux-x64/ModInstaller.Native.so" "$fomod/"
 
 # Rebuild the final application's native modules for the exact Electron ABI.
 # nodedir contains the prefetched Electron headers; prebuild downloads are off.
