@@ -28,10 +28,10 @@ Source20:       vortex-windows-dotnet
 Source21:       com.nexusmods.vortex.metainfo.xml
 # Native files are stripped before ASAR writes integrity metadata.
 # Post-processing DuckDB extensions would damage their metadata trailers.
-%undefine __brp_strip
-%undefine __brp_strip_comment_note
-%undefine __brp_strip_lto
-%undefine __brp_mangle_shebangs
+%global __brp_strip %{nil}
+%global __brp_strip_comment_note %{nil}
+%global __brp_strip_lto %{nil}
+%global __brp_mangle_shebangs %{nil}
 %undefine __brp_add_determinism
 %global _lto_cflags %{nil}
 
