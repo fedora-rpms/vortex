@@ -1,0 +1,39 @@
+.TH VORTEX 1 "December 2026" "Vortex 2.12.0" "User Commands"
+.SH NAME
+vortex \- manage Nexus Mods downloads and games on Linux
+.SH SYNOPSIS
+.B vortex
+.RI [ nxm-url ]
+.br
+.B vortex \-\-setup-windows-dotnet
+.SH DESCRIPTION
+Vortex runs as a native Electron application. It can start Windows tools
+through Wine or Proton. Opening an nxm link passes that URL to the download
+manager. Keep URLs containing private download keys out of shell history.
+.SH OPTIONS
+.TP
+.B \-\-setup-windows-dotnet
+Download and verify the Windows .NET and Windows Desktop runtimes for
+helpers that need them under Wine. Install them for the current user only.
+No downloads are made by this helper during normal application startup.
+.SH ENVIRONMENT
+.TP
+.B VORTEX_OZONE_PLATFORM
+Leave unset for automatic Wayland or X11 selection. Set to
+.B x11
+to use XWayland in a Wayland session.
+.TP
+.B VORTEX_WINEPREFIX
+Default Wine prefix for Vortex tools. Game-specific settings can override it.
+.TP
+.B VORTEX_DOTNET_WIN_ROOT
+Directory containing an existing Windows dotnet.exe and its runtimes.
+.SH FILES
+.TP
+.I $XDG_DATA_HOME/vortex-linux
+Stores the default Wine prefix and optional Windows runtimes.
+The base directory defaults to
+.IR ~/.local/share .
+.SH SEE ALSO
+.BR wine (1),
+.BR xdg-mime (1)

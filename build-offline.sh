@@ -48,7 +48,7 @@ export NUGET_PACKAGES="$root/.offline/nuget"
 export NuGetAudit=false
 mkdir -p "$HOME" "$XDG_CACHE_HOME" "$PNPM_HOME" "$DOTNET_CLI_HOME" "$NUGET_PACKAGES"
 
-node -e 'if (process.versions.node.split(".")[0] !== "24") throw new Error("Node 24 required")' 
+node -e 'if (process.versions.node.split(".")[0] !== "24") throw new Error("Node 24 required")'
 test "$(pnpm --version)" = 11.10.0
 [[ $(dotnet --version) == 10.* ]]
 
@@ -69,7 +69,9 @@ test -s extensions/theme-switcher/node_modules/font-scanner/build/Release/fontma
 electron_dir=$(node -p 'require("node:path").dirname(require.resolve("electron/package.json", {paths:["./src/main"]}))')
 electron_version=$(node -p 'require(process.argv[1]).version' "$electron_dir/package.json")
 ln -sfn "$root/.offline/electron" "$electron_dir/dist"
-printf 'electron\n' > "$electron_dir/path.txt"
+# Electron 45 reads path.txt verbatim, including any trailing newline.
+printf '%s' electron > "$electron_dir/path.txt"
+node -e 'const fs = require("node:fs"); fs.accessSync(require(process.argv[1]), fs.constants.X_OK)' "$electron_dir"
 
 export NODE_ENV=production
 pnpm nx run @vortex/main:build --parallel=2 --skip-nx-cache
@@ -88,6 +90,7 @@ PNPM_CONFIG_INJECT_WORKSPACE_PACKAGES=true PNPM_CONFIG_NODE_LINKER=hoisted \
     exit 1
   }
 node ./src/main/dist/prepare-dist-package.mjs
+python3 "$helper" system-bindings --root "$root"
 # Stage the Linux companion normally copied by the FOMOD install hook.
 fomod=src/main/dist/node_modules/@nexusmods/fomod-installer-native
 cp "$fomod/prebuilds/linux-x64/ModInstaller.Native.so" "$fomod/"

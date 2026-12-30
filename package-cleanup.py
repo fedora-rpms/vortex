@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Clean a copied production tree before ASAR packaging; validate its ELF files."""
 import argparse
+import filecmp
 import json
 import os
 from pathlib import Path
@@ -10,8 +11,12 @@ import subprocess
 
 
 SCM_FILES = {".gitignore", ".gitattributes", ".gitmodules", ".gitkeep",
-             ".npmignore", ".travis.yml", ".hgignore"}
-BUILD_DIRS = {".git", ".github", ".svn", ".hg", ".deps", "obj.target"}
+             ".npmignore", ".travis.yml", ".hgignore", ".DS_Store", "Thumbs.db"}
+BUILD_DIRS = {".git", ".github", ".svn", ".hg", ".deps", "obj.target", "__pycache__"}
+# Only install hooks use these tools. node-gyp-build is a runtime loader and stays.
+BUILD_PACKAGES = ("electron", "@electron/get", "@electron-internal/extract-zip",
+                  "node-gyp", "autogypi", "prebuild-install",
+                  "winapi-bindings/node_modules/prebuild-install")
 
 
 def elf(path):
@@ -28,14 +33,86 @@ def portable_rpath(value):
                for part in value.split(":") if part)
 
 
+def clean_deployment_metadata(app):
+    """Keep local pnpm and node-gyp paths out of the installed ASAR."""
+    modules = app / "node_modules"
+    for name in (".modules.yaml", ".pnpm-workspace-state-v1.json", ".pnpm/lock.yaml"):
+        (modules / name).unlink(missing_ok=True)
+
+    # pnpm deploy records workspace packages as name@file:///build/path.
+    # Report the versions of the actual deployed modules instead.
+    manifest = app / "package.json"
+    package = json.loads(manifest.read_text())
+    for name, spec in package["dependencies"].items():
+        if spec.startswith(f"{name}@file:///"):
+            installed = json.loads((modules / name / "package.json").read_text())
+            if installed["name"] != name or not installed["version"]:
+                raise RuntimeError(f"Unexpected deployed workspace package: {name}")
+            package["dependencies"][name] = installed["version"]
+    manifest.write_text(json.dumps(package, ensure_ascii=False, indent=2) + "\n")
+
+
+def prune_native_copies(modules):
+    # Electron supplies require("electron") itself. Its npm bootstrap package
+    # would try to download another runtime. ps-list uses ps on Linux.
+    for subdir in (*BUILD_PACKAGES, "ps-list/vendor"):
+        folder = modules / subdir
+        if folder.is_dir():
+            shutil.rmtree(folder)
+
+    # @parcel/watcher prefers the registry binary even after a source build.
+    # Keep both the direct and Sass-specific builds, each at its own version.
+    for prebuilt in list(modules.rglob("@parcel/watcher-linux-x64-glibc")):
+        if not (prebuilt.parent / "watcher/build/Release/watcher.node").is_file():
+            raise RuntimeError(f"No source build to replace {prebuilt}")
+        shutil.rmtree(prebuilt)
+
+    # electron-rebuild also caches an exact copy under bin/linux-x64-<ABI>.
+    # The shipped loaders all resolve their binding from build/Release.
+    for copy in modules.rglob("bin/linux-x64-*/*.node"):
+        release = copy.parents[2] / "build/Release"
+        if any(filecmp.cmp(copy, binding, shallow=False) for binding in release.glob("*.node")):
+            copy.unlink()
+    for archive in modules.glob("drivelist/build/Release/**/nothing.a"):
+        archive.unlink()
+
+
+def package_paths(modules):
+    # Traverse actual dependencies, excluding example projects and test fixtures.
+    for glob in ("*/package.json", "@*/*/package.json"):
+        for path in sorted(modules.glob(glob)):
+            yield path
+            yield from package_paths(path.parent / "node_modules")
+
+
+def collect_licenses(modules, output):
+    """Make deployed npm notices readable without extracting app.asar."""
+    texts = {}
+    for path in package_paths(modules):
+        folder = path.parent
+        data = json.loads(path.read_text())
+        package = f"{data['name']}@{data['version']}"
+        for notice in sorted(folder.iterdir()):
+            if notice.is_file() and notice.stem.lower() in {"license", "licence", "copying", "notice"}:
+                texts.setdefault(notice.read_bytes(), set()).add(package)
+    if not texts:
+        raise RuntimeError("No npm license files found")
+    with output.open("wb") as stream:
+        for content, packages in texts.items():
+            stream.write(("\n" + ", ".join(sorted(packages)) + "\n\n").encode())
+            stream.write(content + b"\n")
+
+
 def clean(app):
+    clean_deployment_metadata(app)
+    prune_native_copies(app / "node_modules")
     native = app / "node_modules/@nexusmods/fomod-installer-native"
     if native.exists():
         rebuilt = native / "build/Release/modinstaller.node"
         if not rebuilt.is_file():
             raise RuntimeError("Refusing to remove FOMOD prebuilds without a rebuilt binding")
         # node-gyp-build can load build/Release. Keep that binding, its companion
-        # library, Electron's bin/ cache and the JS loader; remove build inputs.
+        # library and the JS loader.
         for name in ["prebuilds", "src-native"]:
             path = native / name
             if path.is_dir():
@@ -55,14 +132,6 @@ def clean(app):
         metadata = json.loads(package.read_text())
         name = metadata.get("name")
         folder = package.parent
-        if name == "leveldown":
-            rebuilt = folder / "build/Release/leveldown.node"
-            if not rebuilt.is_file():
-                raise RuntimeError("Missing rebuilt leveldown binding")
-            prebuilds = folder / "prebuilds"
-            if prebuilds.exists():
-                shutil.rmtree(prebuilds)
-            continue
         if name not in {"7z-bin", "7zip-bin"}:
             continue
         for child in list(folder.iterdir()):
@@ -94,8 +163,16 @@ def clean(app):
 
     for directory, dirs, files in os.walk(app, topdown=True, followlinks=False):
         parent = Path(directory)
+        # Preserve build/Release and any JS loaders beside the generated files.
+        if parent.name == "build" and "config.gypi" in files:
+            config = parent / "config.gypi"
+            if config.read_bytes().startswith(b"# Do not edit. File was generated by node-gyp"):
+                for name in ("config.gypi", "Makefile"):
+                    if name in files:
+                        (parent / name).unlink()
+                        files.remove(name)
         for name in list(dirs):
-            if name in BUILD_DIRS:
+            if name in BUILD_DIRS or (parent.name == "node_modules" and name == ".bin"):
                 path = parent / name
                 if path.is_symlink():
                     path.unlink()
@@ -105,6 +182,10 @@ def clean(app):
         for name in files:
             path = parent / name
             if path.is_symlink():
+                continue
+            if name.endswith((".target.mk", ".Makefile")) and path.read_bytes().startswith(
+                    b"# This file is generated by gyp"):
+                path.unlink()
                 continue
             if name in SCM_FILES or name == ".forge-meta":
                 path.unlink()
@@ -133,7 +214,7 @@ def verify(app):
     for directory, dirs, files in os.walk(app, followlinks=False):
         parent = Path(directory)
         for name in dirs:
-            if name in BUILD_DIRS:
+            if name in BUILD_DIRS or (parent.name == "node_modules" and name == ".bin"):
                 failures.append(f"Build-only directory: {parent / name}")
         for name in files:
             path = parent / name
@@ -153,9 +234,13 @@ def verify(app):
             failures.append(f"Unused FOMOD build input: {native / name}")
     if list(app.rglob("libloot.so*")):
         failures.append("Bundled libloot is forbidden")
-    for leveldown in app.glob("node_modules/**/leveldown"):
-        if (leveldown / "prebuilds").exists():
-            failures.append(f"Stale leveldown prebuilds: {leveldown}")
+    modules = app / "node_modules"
+    for name in (*BUILD_PACKAGES, "leveldown/prebuilds", "leveldown/deps",
+                 "xxhash-addon/prebuilds", "xxhash-addon/xxHash", "ps-list/vendor"):
+        if (modules / name).exists():
+            failures.append(f"Unexpected runtime files: {name}")
+    for pattern in ("@parcel/watcher-linux-x64-glibc", "bin/linux-x64-*/*.node"):
+        failures.extend(f"Unexpected prebuild or cache: {p}" for p in modules.rglob(pattern))
     for package in app.rglob("package.json"):
         metadata = json.loads(package.read_text())
         if metadata.get("name") in {"7z-bin", "7zip-bin"}:
@@ -177,7 +262,9 @@ def main():
     if args.check:
         verify(args.app.resolve())
     else:
-        clean(args.app.resolve())
+        app = args.app.resolve()
+        clean(app)
+        collect_licenses(app / "node_modules", app.parent / "NODE-LICENSES.txt")
 
 
 if __name__ == "__main__":

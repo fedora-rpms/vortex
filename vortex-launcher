@@ -30,9 +30,10 @@ case "${1-}" in
     nxm://*) set -- --download "$@" ;;
 esac
 
-case "${VORTEX_OZONE_PLATFORM:-x11}" in
-    auto) ;;
-    *) set -- "--ozone-platform=${VORTEX_OZONE_PLATFORM:-x11}" --disable-vulkan "$@" ;;
+# Let Electron select native Wayland or X11 unless the user overrides it.
+case "${VORTEX_OZONE_PLATFORM:-auto}" in
+    auto) set -- --disable-vulkan "$@" ;;
+    *) set -- "--ozone-platform=$VORTEX_OZONE_PLATFORM" --disable-vulkan "$@" ;;
 esac
 
 exec '@LIBDIR@/vortex/vortex' "$@"

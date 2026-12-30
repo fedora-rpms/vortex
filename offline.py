@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Local-only source verification, workspace preparation and package checks."""
 import argparse
+import ast
 import base64
 import gzip
 import hashlib
@@ -19,6 +20,33 @@ import yaml
 
 def source_path(directory, name):
     return directory / name
+
+
+def packages(lock):
+    data = list(yaml.load_all(lock, Loader=getattr(yaml, 'CSafeLoader', yaml.SafeLoader)))[-1]
+    for key, pkg in data['packages'].items():
+        if key == 'node@runtime:24.22.3':
+            continue
+        if any((pkg.get(field) and target not in pkg[field] and
+                any(not x.startswith('!') for x in pkg[field])) or
+               '!' + target in pkg.get(field, []) for field, target in
+               [('os', 'linux'), ('cpu', 'x64'), ('libc', 'glibc')]):
+            continue
+        res = pkg['resolution']
+        url = res.get('tarball')
+        if not url:
+            name, version = key.rsplit('@', 1)
+            url = f'https://registry.npmjs.org/{name}/-/{name.split("/")[-1]}-{version}.tgz'
+        if not url.startswith(('https://codeload.github.com/', 'https://registry.npmjs.org/')):
+            raise ValueError(url)
+        filename = 'npm-' + hashlib.sha256(key.encode()).hexdigest()[:20] + '.tgz'
+        yield dict(key=key, filename=filename, url=url, integrity=res['integrity'], kind='npm')
+
+
+def make_manifest(lock, extras):
+    entries = json.loads(extras.read_text()) + list(packages(lock))
+    return dict(version="2.12.0", original_lock_sha256=hashlib.sha256(lock).hexdigest(),
+                sources=entries)
 
 
 def verify_entry(path, integrity):
@@ -95,6 +123,27 @@ def prepare(manifest, sources, root, compatibility):
     offline.mkdir(exist_ok=True)
     kinds = {e["kind"]: e for e in manifest["sources"] if e["kind"] != "npm"}
     apply_compatibility_patches(compatibility, root)
+    # Keep upstream type checking, but serialize it with minification.
+    # ForkTsChecker plus a Terser worker per CPU can exhaust the build VM.
+    renderer = root / "src/renderer"
+    scripts = renderer / "package.json"
+    package = json.loads(scripts.read_text())
+    build = package["scripts"]["build"]
+    if build != "pnpm exec webpack --config ./webpack.config.cjs":
+        raise RuntimeError("Unexpected renderer build command")
+    package["scripts"]["build"] = package["scripts"]["typecheck"] + " && " + build
+    write_json(scripts, package)
+    webpack = renderer / "webpack.config.cjs"
+    config = webpack.read_text()
+    for old, new, count in [('[new ForkTsCheckerWebpackPlugin()]', '[]', 1),
+                            ('...(enableHMR ? { transpileOnly: true } : {})', 'transpileOnly: true', 1),
+                            ('parallel: true', 'parallel: false', 1),
+                            ('sourceMap: true', 'sourceMap: false', 2),
+                            ('devtool: "source-map"', 'devtool: false', 1)]:
+        if config.count(old) != count:
+            raise RuntimeError(f"Unexpected renderer webpack setting: {old}")
+        config = config.replace(old, new)
+    webpack.write_text(config)
     for kind, directory, strip in [
         ("pnpm", "pnpm", 1),
         ("electron-headers", "electron-headers", 1),
@@ -166,7 +215,7 @@ def prepare(manifest, sources, root, compatibility):
         raise RuntimeError("Unexpected dotnetprobe build command")
     build_path.write_text(build_path.read_text().replace(
         old, "dotnet publish -c Release --self-contained false "
-        "-p:NuGetAudit=false -o dist"))
+        "-p:NuGetAudit=false -p:DebugType=None -o dist"))
 
     main = root / "src/main"
     duckdb = main / "build/duckdb-extensions/v1.5.1/linux_amd64/level_pivot.duckdb_extension"
@@ -249,6 +298,37 @@ def system_loot(root):
     replace_package_file(path, json.dumps(metadata, indent=2) + "\n")
     shutil.rmtree(package / "loot_api")
     print("Patched node-loot to use system headers/libloot and removed its bundled library")
+
+
+def system_bindings(root):
+    """Use Fedora's LevelDB (including Snappy) and xxHash in the production rebuild."""
+    modules = root / "src/main/dist/node_modules"
+    for name, version in (("leveldown", "5.6.0"), ("xxhash-addon", "2.1.0")):
+        folder = modules / name
+        meta = json.loads((folder / "package.json").read_text())
+        if (meta["name"], meta["version"]) != (name, version):
+            raise RuntimeError(f"Recheck system library support for {name}")
+        gyp = folder / "binding.gyp"
+        # Both pinned gyp files contain literal data, including comments.
+        config = ast.literal_eval(gyp.read_text())
+        target, = config["targets"]
+        if name == "leveldown":
+            if target.pop("dependencies") != ["<(module_root_dir)/deps/leveldb/leveldb.gyp:leveldb"]:
+                raise RuntimeError("Unexpected leveldown dependencies")
+            target["libraries"] = ["-lleveldb"]
+            shutil.rmtree(folder / "deps")
+        else:
+            defaults = config["target_defaults"]
+            defaults["include_dirs"].remove("xxHash")
+            defaults["sources"].remove("xxHash/xxhash.c")
+            # CPU dispatch belongs to the system libxxhash.
+            if target["conditions"].pop(0)[1]["sources"] != ["xxHash/xxh_x86dispatch.c"]:
+                raise RuntimeError("Unexpected xxHash CPU dispatch")
+            target["libraries"] = ["-lxxhash"]
+            shutil.rmtree(folder / "xxHash")
+        replace_package_file(gyp, json.dumps(config, indent=2) + "\n")
+        shutil.rmtree(folder / "prebuilds")
+    print("Configured leveldown and xxhash-addon for system libraries")
 
 
 def prepare_font_scanner(root):
@@ -399,12 +479,18 @@ def check(root):
         header = path.read_bytes()[:20]
         if header[:4] != b"\x7fELF" or header[4] != 2 or int.from_bytes(header[18:20], "little") != 62:
             raise RuntimeError(f"Not x86_64 ELF: {path}")
-    loot = pkg / "resources/app.asar.unpacked/assets/loot/build/Release/node-loot.node"
-    dynamic = subprocess.check_output(["readelf", "-d", str(loot)], text=True)
-    if "Shared library: [libloot.so.0]" not in dynamic:
-        raise RuntimeError("node-loot is not linked to the system libloot.so.0")
-    if list(pkg.rglob("libloot.so*")):
-        raise RuntimeError("A private libloot copy leaked into the application")
+    unpacked = pkg / "resources/app.asar.unpacked"
+    for binding, soname in [
+        ("assets/loot/build/Release/node-loot.node", "libloot.so.0"),
+        ("node_modules/leveldown/build/Release/leveldown.node", "libleveldb.so.1"),
+        ("node_modules/xxhash-addon/build/Release/addon.node", "libxxhash.so.0"),
+    ]:
+        dynamic = subprocess.check_output(["readelf", "-d", unpacked / binding], text=True)
+        if f"[{soname}]" not in dynamic:
+            raise RuntimeError(f"{binding} is not linked to system {soname}")
+    for library in ("libloot", "libleveldb", "libsnappy", "libxxhash"):
+        if any(pkg.rglob(library + ".so*")):
+            raise RuntimeError(f"A private {library} copy leaked into the application")
     for path in pkg.rglob("*"):
         if path.is_symlink() and not path.resolve().is_relative_to(pkg.resolve()):
             raise RuntimeError(f"External packaging symlink: {path}")
@@ -436,16 +522,19 @@ def finalize_tree(root):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["verify", "prepare", "seed", "finalize-tree", "system-loot", "font-scanner", "check"])
+    parser.add_argument("action", choices=["verify", "prepare", "seed", "finalize-tree", "system-loot", "system-bindings", "font-scanner", "check"])
     parser.add_argument("--manifest", type=Path)
     parser.add_argument("--sources", type=Path)
     parser.add_argument("--root", type=Path)
     parser.add_argument("--compatibility", type=Path)
+    parser.add_argument("--extras", type=Path)
     args = parser.parse_args()
     manifest = json.loads(args.manifest.read_text()) if args.manifest else None
     root = args.root.resolve() if args.root else None
     sources = args.sources.resolve() if args.sources else None
     if args.action == "verify":
+        if args.extras and manifest != make_manifest((root / "pnpm-lock.yaml").read_bytes(), args.extras):
+            raise RuntimeError("Dependency manifest differs from the upstream lockfile or pinned tools")
         verify(manifest, sources)
     elif args.action == "prepare":
         prepare(manifest, sources, root, args.compatibility)
@@ -453,6 +542,8 @@ def main():
         seed(manifest, sources, root)
     elif args.action == "system-loot":
         system_loot(root)
+    elif args.action == "system-bindings":
+        system_bindings(root)
     elif args.action == "font-scanner":
         prepare_font_scanner(root)
     elif args.action == "finalize-tree":

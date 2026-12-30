@@ -36,6 +36,7 @@ async function main() {
   await fs.cp(path.join(root, '.offline/electron'), output, {recursive: true});
   await fs.rename(path.join(output, 'electron'), path.join(output, 'vortex'));
   const resources = path.join(output, 'resources');
+  await fs.rm(path.join(resources, 'default_app.asar'));
   const directories = [
     'assets', 'bundledPlugins', 'duckdb-extensions',
     'node_modules/7z-bin', 'node_modules/7zip-bin', 'node_modules/bootstrap-sass/assets/stylesheets',
@@ -54,6 +55,7 @@ async function main() {
     throw new Error('Empty hash worker in app.asar');
   }
   await fs.cp(path.join(root, 'locales'), path.join(resources, 'locales'), {recursive: true});
+  await fs.rm(app, {recursive: true});
   console.log('Packaged native Linux Vortex using pinned Electron and @electron/asar');
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });
