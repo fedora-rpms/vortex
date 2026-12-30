@@ -13,6 +13,8 @@ sudo dnf install vortex
 
 Launch Vortex from the application menu or run `vortex`. The desktop entry handles `nxm://` links. Electron selects Wayland or X11 automatically. If a driver or window manager has trouble with native Wayland, try `VORTEX_OZONE_PLATFORM=x11 vortex` for XWayland. See `man vortex` for launcher options.
 
+Use DNF to update the RPM. VortexLinux checks GitHub for its own AppImage and Arch releases. Automatic notifications for those releases are off for new profiles. Existing preferences and the manual check in Settings are preserved.
+
 The Linux probe uses Fedora's .NET 10 runtime. Some Windows helpers also need Windows .NET under Wine. Run `vortex --setup-windows-dotnet` to download the pinned Microsoft archives, verify their SHA-512 digests and install them for the current user. The files go under `$XDG_DATA_HOME/vortex-linux/dotnet-win-x64` (by default `~/.local/share/vortex-linux/dotnet-win-x64`). Set `VORTEX_DOTNET_WIN_ROOT` to use an existing installation. Archive support depends on Fedora's 7-Zip codecs.
 
 ## Building

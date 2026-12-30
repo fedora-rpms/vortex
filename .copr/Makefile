@@ -17,7 +17,7 @@ srpm:
 	work=$$(mktemp -d); \
 	trap 'rm -rf "$$work"' EXIT; \
 	cd "$$work"; \
-	cp "$$dir"/.copr/{extras.json,sources.sha256} "$$dir"/{vortex.1,check-linux.cjs,offline.py,build-offline.sh,pack-linux.cjs,package-cleanup.py,vortex.desktop,vortex-launcher,vortex-windows-dotnet,com.nexusmods.vortex.metainfo.xml,README.md} .; \
+	cp "$$dir"/.copr/{extras.json,sources.sha256} "$$dir"/{vortex.1,vortex-fedora-startup.patch,check-linux.cjs,offline.py,build-offline.sh,pack-linux.cjs,package-cleanup.py,vortex.desktop,vortex-launcher,vortex-windows-dotnet,com.nexusmods.vortex.metainfo.xml,README.md} .; \
 	rpmspec -P "$$spec_file" > expanded.spec; \
 	grep -E '^Source[01]:' expanded.spec | while read -r key url; do \
 	    curl -fsSL --proto '=https' --retry 4 -o "$${url##*#/}" "$${url%%#*}"; \

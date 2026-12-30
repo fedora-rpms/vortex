@@ -34,6 +34,7 @@ Source20:       vortex-windows-dotnet
 Source21:       com.nexusmods.vortex.metainfo.xml
 Source22:       vortex.1
 Source23:       check-linux.cjs
+Patch0:         vortex-fedora-startup.patch
 
 # Native files are stripped before ASAR writes integrity metadata.
 # Post-processing DuckDB extensions would damage their metadata trailers.
@@ -69,6 +70,7 @@ BuildRequires:  make
 BuildRequires:  nodejs24 >= 24.22.3
 BuildRequires:  nodejs24-devel >= 24.22.3
 BuildRequires:  nodejs24-npm
+BuildRequires:  patch
 BuildRequires:  patchelf
 BuildRequires:  pkgconfig(fontconfig)
 BuildRequires:  pkgconfig(libudev)
@@ -116,6 +118,7 @@ and Bethesda game support.
 %setup -q -n Vortex-%{version} -a 2
 python3 %{SOURCE10} verify --manifest vdeps/manifest.json --sources vdeps --root "$PWD" --extras %{SOURCE3}
 python3 %{SOURCE10} prepare --manifest vdeps/manifest.json --sources vdeps --root "$PWD" --compatibility %{SOURCE1}
+%patch -P 0 -p1
 
 mkdir .offline/vortexlinux
 tar -xzf "%{SOURCE1}" -C .offline/vortexlinux --strip-components=1 \
@@ -202,6 +205,8 @@ test "$(readlink "%{buildroot}%{_libdir}/vortex/libvulkan.so.1")" = ../libvulkan
 
 %changelog
 * Wed Dec 30 2026 Vertigo.Red - 2.12.0-2
+- Skip migrations for fresh profiles and make upstream release alerts opt-in
+- Link against system LevelDB and xxHash and remove duplicate native bindings
 - Follow VortexLinux display defaults and test the packaged Electron runtime
 - Verify offline inputs, clean the deployment and refine dependencies and licenses
 

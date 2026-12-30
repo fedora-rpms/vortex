@@ -1,0 +1,27 @@
+Skip version migrations on a fresh profile and default to DNF for updates.
+Apply after the VortexLinux patch series.
+
+--- a/src/renderer/src/renderer.tsx
++++ b/src/renderer/src/renderer.tsx
+@@ -871,7 +871,7 @@
+   // Run version-gated migrations now that bundled extensions have registered
+   // their games (so knownGames is populated for domain → internal id lookups).
+-  // Skipped in dev: package.json is pinned at 1.0.0, so without this guard a
+-  // fresh profile's empty appVersion would trip every version-gated migration.
+-  if (process.env.NODE_ENV !== "development") {
++  // A fresh profile has no previous version. An empty string is invalid for
++  // semver and treating it as 0.0.0 would run every historical migration.
++  if (process.env.NODE_ENV !== "development" && priorAppVersion !== "") {
+     try {
+       await migrate(store, priorAppVersion);
+--- a/src/renderer/src/extensions/updater/reducers.ts
++++ b/src/renderer/src/extensions/updater/reducers.ts
+@@ -34,5 +34,7 @@
+  */
+ const settingsReducer = actionsToReducerSpec<ISettingsUpdate, typeof settingsActions>(
+-  { channel: "stable" },
++  // DNF updates this RPM. Keep VortexLinux release alerts opt-in and
++  // preserve the user's saved channel and the manual check button.
++  { channel: "none" },
+   settingsActions,
+   {
